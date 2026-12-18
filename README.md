@@ -76,7 +76,40 @@ OpenVPN 隧道 (tun0) + Linux 独立策略路由表 (table 100, 完全不劫持 
 
 > **运行条件（启用完整 VPNGate 隧道时）**：Linux 服务器需支持 `/dev/net/tun` 虚拟网卡设备，并具备 `root`（或容器 `NET_ADMIN` + `NET_RAW`）权限。在 Windows / macOS 上可正常编译与运行管理界面、节点订阅、代理框架及测试，但 OpenVPN TUN 策略路由仅在 Linux 生效。
 
-### 方式一：Docker Compose 部署（推荐）
+### 方式一：一条命令全自动安装（支持带域名 / 不带域名）
+
+在你的 Linux VPS（Ubuntu / Debian / CentOS / Rocky / AlmaLinux / Fedora / Alpine / Arch 等）上，以 `root` 执行以下任一条命令即可零交互装完（自动安装 `openvpn`、`iproute2`、`iptables` 等 VPNGate 所需依赖）：
+
+```bash
+# 1. 带域名安装 —— 自动申请 SSL 证书并配置到面板，其余使用默认值
+XUI_DOMAIN=panel.example.com bash <(curl -Ls https://raw.githubusercontent.com/renee2088/3x-ui-vpngate/main/install.sh)
+
+# 2. 不带域名安装 —— 全部使用默认值与随机端口，不申请 SSL 证书
+XUI_AUTO=1 bash <(curl -Ls https://raw.githubusercontent.com/renee2088/3x-ui-vpngate/main/install.sh)
+
+# 3. 交互式安装 —— 逐步自定义端口、路径、SSL 与数据库（SQLite / PostgreSQL）
+bash <(curl -Ls https://raw.githubusercontent.com/renee2088/3x-ui-vpngate/main/install.sh)
+```
+
+> [!TIP]
+> - **首次发布提醒**：一键脚本会从本仓库的 [GitHub Releases](https://github.com/renee2088/3x-ui-vpngate/releases) 下载对应架构的预编译发行包。如果你刚推送源码尚未发布 Release，请先推送一个版本标签（例如 `git tag v3.1.0 && git push origin v3.1.0`）触发 GitHub Actions 自动构建并发布发行包，或直接使用下方的 **Docker Compose** / **源码编译** 部署。
+> - **域名变量提醒**：域名请写在 `XUI_DOMAIN`（不要写在 `XUI_AUTO`）。若当前 shell 行内环境变量未生效，可先下载脚本再执行：
+>   ```bash
+>   curl -Ls https://raw.githubusercontent.com/renee2088/3x-ui-vpngate/main/install.sh -o /tmp/install.sh
+>   XUI_DOMAIN=panel.example.com bash /tmp/install.sh
+>   ```
+
+#### 管理菜单、更新与彻底卸载
+
+```bash
+# 打开交互式管理菜单（重启、查看账号端口、改配置、更新、卸载等）
+x-ui
+
+# 彻底清除（即使安装中途失败/残缺也可完整清理服务、数据库与配置）
+bash <(curl -Ls https://raw.githubusercontent.com/renee2088/3x-ui-vpngate/main/install.sh) purge
+```
+
+### 方式二：Docker Compose 部署
 
 镜像已预装 `openvpn`、`iproute2`、`iptables`、`iputils` 与 `fail2ban`，`docker-compose.yml` 已默认挂载 `/dev/net/tun` 与 `NET_ADMIN` / `NET_RAW` 权限：
 
@@ -98,7 +131,7 @@ docker compose logs -f 3xui
 docker compose --profile postgres up -d --build
 ```
 
-### 方式二：Linux 源码编译部署
+### 方式三：Linux 源码编译部署
 
 **环境要求**：Go `1.26+`、GCC（用于 CGO SQLite）、Node.js `22+`、以及系统工具包 `openvpn`、`iproute2`、`iptables`、`iputils-ping`。
 
