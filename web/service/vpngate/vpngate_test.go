@@ -460,7 +460,9 @@ func TestDiagnoseOpenVPNFailureCodes(t *testing.T) {
 		code int
 	}{
 		{"openvpn: command not found", 2001},
+		{"ERROR: Cannot ioctl TUNSETIFF tun0: Device or resource busy", 2008},
 		{"ERROR: Cannot open TUN/TAP dev /dev/net/tun: Operation not permitted", 2009},
+		{"write UDPv4: Operation not permitted (code=1)", 2004},
 		{"AUTH: Received control message: AUTH_FAILED", 2005},
 		{"RESOLVE: Cannot resolve host address", 2003},
 		{"TLS Error: TLS key negotiation failed to occur within 60 seconds", 2006},
@@ -472,6 +474,41 @@ func TestDiagnoseOpenVPNFailureCodes(t *testing.T) {
 		if code != tc.code {
 			t.Fatalf("日志 %q 期望错误码 %d，实际得到 %d", tc.log, tc.code, code)
 		}
+	}
+}
+
+func TestManagerDefaultProbeFlagAndPortFallback(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+	if mgr.isCustomProbe() {
+		t.Fatalf("新建 Manager 默认 customProbe 必须为 false，不能误走测试连接分支")
+	}
+	mgr.SetProbeFunc(func(ctx context.Context, node Node) (int, error) { return 10, nil })
+	if !mgr.isCustomProbe() {
+		t.Fatalf("注入自定义探针后 customProbe 必须为 true")
+	}
+	mgr.SetProbeFunc(nil)
+	if mgr.isCustomProbe() {
+		t.Fatalf("清除自定义探针后 customProbe 必须恢复为 false")
+	}
+
+	// 验证端口被占用时自动顺延至空闲端口
+	occ, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("创建占用监听失败: %v", err)
+	}
+	defer occ.Close()
+	occPort := occ.Addr().(*net.TCPAddr).Port
+
+	mgr2 := NewManager(t.TempDir())
+	mgr2.cfg.ProxyPort = occPort
+	if err := mgr2.Start(); err != nil {
+		t.Fatalf("启动带端口冲突的 Manager 失败: %v", err)
+	}
+	defer mgr2.Stop()
+
+	st := mgr2.GetState()
+	if !st.ProxyRunning || st.LocalProxyPort <= occPort {
+		t.Fatalf("期望自动顺延至空闲端口并成功运行，实际状态: running=%v port=%d occ=%d", st.ProxyRunning, st.LocalProxyPort, occPort)
 	}
 }
 

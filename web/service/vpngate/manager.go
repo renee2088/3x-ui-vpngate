@@ -55,8 +55,9 @@ type Manager struct {
 	ipIntel    *IPIntelEngine
 	ovpnRunner *OpenVPNRunner
 
-	// 可替换钩子（默认使用生产实现，测试可覆盖）
-	probeFunc ProbeNodeFunc
+	// 可替换钩子（默认使用生产实现，仅测试注入自定义探针时 customProbe 为 true）
+	probeFunc   ProbeNodeFunc
+	customProbe bool
 
 	// 守护协程生命周期与心跳
 	started                atomic.Bool
@@ -128,8 +129,10 @@ func (m *Manager) SetProbeFunc(fn ProbeNodeFunc) {
 	defer m.mu.Unlock()
 	if fn == nil {
 		m.probeFunc = m.defaultProbeCandidate
+		m.customProbe = false
 	} else {
 		m.probeFunc = fn
+		m.customProbe = true
 	}
 }
 
@@ -140,8 +143,8 @@ func (m *Manager) Start() error {
 	}
 	m.log("INFO", "System", "正在启动 VPNGate 节点管理与本地代理网关...")
 
-	// 1. 启动本地 HTTP/HTTPS/SOCKS5 代理监听
-	if err := m.startOrRestartProxy(m.cfg); err != nil {
+	// 1. 启动本地 HTTP/HTTPS/SOCKS5 代理监听（若首选端口被占用则自动顺延寻找可用端口）
+	if err := m.startOrRestartProxyWithFallback(m.cfg); err != nil {
 		m.log("ERROR", "Proxy", fmt.Sprintf("本地代理启动失败: %v", err))
 		m.mu.Lock()
 		m.state.ProxyRunning = false
@@ -1374,8 +1377,7 @@ func (m *Manager) isCustomProbe() bool {
 }
 
 func (m *Manager) isCustomProbeLocked() bool {
-	// 仅在测试注入自定义探针时为 true（通过比较函数地址无法直接判断，因此检查是否为生产默认方法：此处通过 activeCmd 与非 Linux 判断，或者专门标记）
-	return m.probeFunc != nil && fmt.Sprintf("%p", m.probeFunc) != fmt.Sprintf("%p", m.defaultProbeCandidate)
+	return m.customProbe
 }
 
 func (m *Manager) enforceActiveNodeAllowedByRouting(reason string) string {
@@ -1636,6 +1638,32 @@ func (m *Manager) activePingerLoop() {
 			return
 		}
 	}
+}
+
+func (m *Manager) startOrRestartProxyWithFallback(cfg Config) error {
+	err := m.startOrRestartProxy(cfg)
+	if err == nil || cfg.ProxyPort == 0 {
+		return err
+	}
+	// 首选端口被占用时，向上顺延尝试最多 50 个相邻端口避免本地代理网关无法启动
+	origPort := cfg.ProxyPort
+	for offset := 1; offset <= 50; offset++ {
+		candidate := origPort + offset
+		if candidate > 65535 {
+			break
+		}
+		tryCfg := cfg
+		tryCfg.ProxyPort = candidate
+		if tryErr := m.startOrRestartProxy(tryCfg); tryErr == nil {
+			m.mu.Lock()
+			m.cfg.ProxyPort = candidate
+			m.saveConfigLocked()
+			m.mu.Unlock()
+			m.log("WARNING", "Proxy", fmt.Sprintf("首选代理端口 %d 被占用，已自动切换至空闲端口 %d", origPort, candidate))
+			return nil
+		}
+	}
+	return err
 }
 
 func (m *Manager) startOrRestartProxy(cfg Config) error {

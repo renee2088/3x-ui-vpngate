@@ -602,9 +602,11 @@ export default function VPNGatePage() {
                         />
                         <div style={{ marginTop: 6 }}>
                           <Space size={6}>
-                            <Tag color={state?.proxy_running ? 'green' : 'error'}>
-                              {state?.proxy_running ? '监听中' : '未运行'}
-                            </Tag>
+                            <Tooltip title={!state?.proxy_running ? (state?.proxy_error || '本地代理未运行') : undefined}>
+                              <Tag color={state?.proxy_running ? 'green' : 'error'}>
+                                {state?.proxy_running ? '监听中' : '未运行'}
+                              </Tag>
+                            </Tooltip>
                             {state?.proxy_auth_enabled && <Tag color="purple">已启用认证</Tag>}
                             <Button
                               size="small"

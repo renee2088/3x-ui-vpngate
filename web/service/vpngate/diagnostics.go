@@ -72,33 +72,67 @@ func DiagnoseAPIFailure(apiURL string) (int, string) {
 // DiagnoseOpenVPNFailure 根据 OpenVPN 日志尾部识别握手失败原因（错误码 2001-2010）
 func DiagnoseOpenVPNFailure(logTail []string) (int, string) {
 	joined := strings.ToLower(strings.Join(logTail, "\n"))
+	detail := extractOpenVPNErrorDetail(logTail)
+	withDetail := func(msg string) string {
+		if detail != "" {
+			return msg + "（原始日志: " + detail + "）"
+		}
+		return msg
+	}
 
 	switch {
 	case strings.Contains(joined, "command not found") || strings.Contains(joined, "executable file not found"):
 		return 2001, "[ERR_OVPN_CMD_NOT_FOUND] 未找到 openvpn 命令，请安装 OpenVPN 软件包。"
+	case strings.Contains(joined, "device or resource busy"):
+		return 2008, withDetail("[ERR_OVPN_TUN_BUSY] 虚拟网卡 tun0 已被其他进程占用，请检查是否运行了旧版 aimilivpn 或残留 openvpn 进程")
 	case strings.Contains(joined, "cannot allocate tun") ||
 		strings.Contains(joined, "cannot open tun/tap dev") ||
 		strings.Contains(joined, "cannot ioctl") ||
-		strings.Contains(joined, "dev/net/tun") ||
-		strings.Contains(joined, "operation not permitted"):
-		return 2009, "[ERR_OVPN_TUN_NOT_AVAILABLE] 无法创建或访问虚拟网卡 (/dev/net/tun)，请确认已加载 tun 模块且具备 root / NET_ADMIN 权限。"
+		strings.Contains(joined, "dev/net/tun"):
+		return 2009, withDetail("[ERR_OVPN_TUN_NOT_AVAILABLE] 无法创建或访问虚拟网卡 (/dev/net/tun)，请确认已加载 tun 模块且具备 root / NET_ADMIN 权限")
+	case strings.Contains(joined, "write udp") && strings.Contains(joined, "operation not permitted"):
+		return 2004, withDetail("[ERR_OVPN_NODE_UNREACHABLE] UDP 出站数据包被本机防火墙拦截，请换用 TCP 节点或检查防火墙出站规则")
 	case strings.Contains(joined, "auth_failed") || strings.Contains(joined, "authentication failed"):
-		return 2005, "[ERR_OVPN_AUTH_FAILED] OpenVPN 身份验证失败，该公共节点可能已限制或失效。"
+		return 2005, withDetail("[ERR_OVPN_AUTH_FAILED] OpenVPN 身份验证失败，该公共节点可能已限制或失效")
 	case strings.Contains(joined, "cannot resolve host address") || strings.Contains(joined, "resolve: host name"):
-		return 2003, "[ERR_OVPN_DNS_RESOLVE] 节点服务器域名解析失败。"
+		return 2003, withDetail("[ERR_OVPN_DNS_RESOLVE] 节点服务器域名解析失败")
 	case strings.Contains(joined, "tls error: tls key negotiation failed") || strings.Contains(joined, "tls error: tls handshake failed"):
-		return 2006, "[ERR_OVPN_TLS_BLOCKED] TLS 握手超时/失败，可能是链路丢包严重或 OpenVPN 特征被网络干扰。"
+		return 2006, withDetail("[ERR_OVPN_TLS_BLOCKED] TLS 握手超时/失败，可能是链路丢包严重或 OpenVPN 特征被网络干扰")
 	case strings.Contains(joined, "connection timed out") || strings.Contains(joined, "timeout"):
-		return 2004, "[ERR_OVPN_NODE_UNREACHABLE] 节点连接超时，远端可能已离线或端口不可达。"
+		return 2004, withDetail("[ERR_OVPN_NODE_UNREACHABLE] 节点连接超时，远端可能已离线或端口不可达")
 	case strings.Contains(joined, "connection refused"):
-		return 2004, "[ERR_OVPN_NODE_UNREACHABLE] 节点主动拒绝连接。"
+		return 2004, withDetail("[ERR_OVPN_NODE_UNREACHABLE] 节点主动拒绝连接")
 	case strings.Contains(joined, "permission denied") || strings.Contains(joined, "root privileges") || strings.Contains(joined, "need root"):
-		return 2002, "[ERR_OVPN_PERMISSION_DENIED] 权限不足，运行 OpenVPN 隧道需要 root 或 CAP_NET_ADMIN 权限。"
+		return 2002, withDetail("[ERR_OVPN_PERMISSION_DENIED] 权限不足，运行 OpenVPN 隧道需要 root 或 CAP_NET_ADMIN 权限")
 	case strings.Contains(joined, "options error"):
-		return 2007, "[ERR_OVPN_ROUTE_NOPULL] OpenVPN 配置选项冲突，当前版本不支持该节点的推送参数。"
+		return 2007, withDetail("[ERR_OVPN_ROUTE_NOPULL] OpenVPN 配置选项冲突，当前版本不支持该节点的推送参数")
 	default:
-		return 2010, "[ERR_OVPN_UNKNOWN] OpenVPN 连接握手异常，请查看网关运行日志。"
+		return 2010, withDetail("[ERR_OVPN_UNKNOWN] OpenVPN 连接握手异常，请查看网关运行日志")
 	}
+}
+
+// extractOpenVPNErrorDetail 从 OpenVPN 日志尾部提取最具诊断价值的一条原始错误行
+func extractOpenVPNErrorDetail(logTail []string) string {
+	for i := len(logTail) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(logTail[i])
+		if line == "" {
+			continue
+		}
+		lower := strings.ToLower(line)
+		if strings.Contains(lower, "error") ||
+			strings.Contains(lower, "fatal") ||
+			strings.Contains(lower, "cannot") ||
+			strings.Contains(lower, "failed") ||
+			strings.Contains(lower, "busy") ||
+			strings.Contains(lower, "denied") ||
+			strings.Contains(lower, "not permitted") {
+			if len(line) > 180 {
+				return line[:180] + "..."
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 // DiagnoseEnvironment 检测 Linux 主机运行环境（TUN 设备、openvpn、IPv4 转发、rp_filter、防火墙策略）
