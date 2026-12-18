@@ -1555,7 +1555,63 @@ func (m *Manager) ipEnrichmentLoop() {
 	}
 }
 
-// 后台守护协程：定期通过本地代理检测出口连通性，连续失败 3 次自动切换节点
+// attemptAutoRecoverIfDisconnected 在隧道进程意外退出时执行快速自动恢复或切换至下一个符合策略的可用节点
+func (m *Manager) attemptAutoRecoverIfDisconnected() bool {
+	cfg := m.GetConfig()
+	if !cfg.Enabled || !cfg.AutoConnect || !cfg.ConnectionEnabled {
+		return false
+	}
+	m.mu.RLock()
+	isConnecting := m.state.IsConnecting
+	prevID := m.activeNodeID
+	running := m.isActiveTunnelRunningLocked()
+	m.mu.RUnlock()
+
+	if running || isConnecting {
+		return false
+	}
+
+	// 若原隧道进程已崩溃退出，先清理残留路由与状态，并将刚崩溃节点标记为待复测避免立即反复撞同一故障节点
+	if prevID != "" {
+		m.stopActiveOpenVPN()
+		m.mu.Lock()
+		m.state.ActiveOpenVPNNodeID = ""
+		m.state.TunnelReady = false
+		m.state.ProxyReady = false
+		m.state.ProxyOK = false
+		m.state.ProxyIP = "-"
+		m.state.ActiveNodeLatency = "已断开，正在切换"
+		m.state.Revision++
+		m.mu.Unlock()
+		m.log("WARNING", "HealthCheck", fmt.Sprintf("检测到节点 %s 的 OpenVPN 进程已意外断开，正在自动切换至可用节点", prevID))
+	}
+
+	var next *Node
+	if cfg.RoutingMode == "fixed_ip" && strings.TrimSpace(cfg.FixedNodeID) != "" {
+		for _, n := range m.GetNodes(false) {
+			if n.ID == cfg.FixedNodeID {
+				cp := n
+				next = &cp
+				break
+			}
+		}
+	} else {
+		next = m.selectBestCandidate(prevID)
+		if next == nil && prevID != "" {
+			next = m.selectBestCandidate("")
+		}
+	}
+	if next == nil {
+		return false
+	}
+	if _, err := m.ConnectNode(next.ID, true); err != nil {
+		m.log("WARNING", "HealthCheck", fmt.Sprintf("断线自动重连节点 %s 失败: %v", next.ID, err))
+		return false
+	}
+	return true
+}
+
+// 后台守护协程：定期检测隧道进程存活与代理出口连通性，进程断开 30 秒内自动重连/切线，假死连续失败 3 次自动切换节点
 func (m *Manager) proxyCheckerLoop() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -1565,9 +1621,15 @@ func (m *Manager) proxyCheckerLoop() {
 		case <-ticker.C:
 			m.lastCheckerHeartbeat.Store(nowUnix())
 			cfg := m.GetConfig()
-			if !cfg.Enabled || !cfg.ConnectionEnabled || !m.IsActiveTunnelRunning() {
+			if !cfg.Enabled || !cfg.ConnectionEnabled {
 				continue
 			}
+			// 1. 隧道进程若已意外退出，30 秒内立即自动切线或重连
+			if !m.IsActiveTunnelRunning() {
+				m.attemptAutoRecoverIfDisconnected()
+				continue
+			}
+			// 2. 进程存活但出口假死时，连续失败 3 次自动切换至下一个可用节点
 			res := m.CheckProxyHealth()
 			m.applyProxyHealthResult(res)
 			if !res.OK && cfg.RoutingMode != "fixed_ip" {
@@ -1583,6 +1645,18 @@ func (m *Manager) proxyCheckerLoop() {
 				m.mu.Unlock()
 				if fails >= 3 {
 					m.log("WARNING", "HealthCheck", fmt.Sprintf("活跃节点 %s 连续 %d 次出口自检失败，准备自动切换节点", curID, fails))
+					// 将连续失活节点置为 failed，避免随后立刻又切回同一假死节点
+					m.mu.Lock()
+					for i := range m.nodes {
+						if m.nodes[i].ID == curID {
+							m.nodes[i].ProbeStatus = "failed"
+							m.nodes[i].ProbeError = "出口连续健康检测失败"
+							break
+						}
+					}
+					m.state.ValidNodes = countAvailableNodes(m.nodes)
+					m.state.Revision++
+					m.mu.Unlock()
 					if next := m.selectBestCandidate(curID); next != nil {
 						_, _ = m.ConnectNode(next.ID, true)
 					}

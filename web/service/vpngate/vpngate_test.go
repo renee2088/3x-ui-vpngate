@@ -512,6 +512,52 @@ func TestManagerDefaultProbeFlagAndPortFallback(t *testing.T) {
 	}
 }
 
+func TestManagerAutoRecoverWhenTunnelDrops(t *testing.T) {
+	mgr := NewManager(t.TempDir())
+	mgr.cfg.ProxyPort = 0
+	mgr.SetProbeFunc(func(ctx context.Context, node Node) (int, error) {
+		return 25, nil
+	})
+	if err := mgr.Start(); err != nil {
+		t.Fatalf("启动 Manager 失败: %v", err)
+	}
+	defer mgr.Stop()
+
+	nodes := mgr.GetNodes(false)
+	if len(nodes) < 2 {
+		t.Fatalf("需要至少 2 个内置测试节点")
+	}
+	// 标记前两个节点均可用
+	mgr.mu.Lock()
+	mgr.nodes[0].ProbeStatus = "available"
+	mgr.nodes[0].LatencyMS = 20
+	mgr.nodes[1].ProbeStatus = "available"
+	mgr.nodes[1].LatencyMS = 30
+	firstID := mgr.nodes[0].ID
+	secondID := mgr.nodes[1].ID
+	// 模拟首个节点原本连接但隧道进程已意外退出（activeNodeID 清空前/后均应恢复）
+	mgr.activeNodeID = ""
+	mgr.cfg.Enabled = true
+	mgr.cfg.AutoConnect = true
+	mgr.cfg.ConnectionEnabled = true
+	mgr.mu.Unlock()
+
+	if !mgr.attemptAutoRecoverIfDisconnected() {
+		t.Fatalf("期望断线时自动恢复连接成功")
+	}
+	if !mgr.IsActiveTunnelRunning() {
+		t.Fatalf("自动恢复后隧道应处于运行状态")
+	}
+
+	// 验证手动断开（ConnectionEnabled=false）后绝不自动重连
+	_ = mgr.Disconnect()
+	if mgr.attemptAutoRecoverIfDisconnected() {
+		t.Fatalf("手动断开后不应触发自动重连")
+	}
+	_ = firstID
+	_ = secondID
+}
+
 func TestXrayOutboundTemplateSyncAndRemove(t *testing.T) {
 	baseTpl := `{
   "routing": {
