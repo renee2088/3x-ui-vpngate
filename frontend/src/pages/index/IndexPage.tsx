@@ -122,7 +122,7 @@ export default function IndexPage() {
     if (panelUpdateInfo.updateAvailable) {
       setPanelUpdateOpen(true);
     } else {
-      window.open('https://github.com/Teminuosi/3x-ui/releases', '_blank', 'noopener,noreferrer');
+      window.open('https://github.com/renee2088/3x-ui-vpngate/releases', '_blank', 'noopener,noreferrer');
     }
   }
 

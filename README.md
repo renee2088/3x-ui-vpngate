@@ -7,14 +7,14 @@
 
 # 3X-UI + VPNGate 一体化代理面板与出口网关
 
-**将 [Teminuosi/3x-ui](https://github.com/Teminuosi/3x-ui) 与 [OpenMili/aimili-vpngate](https://github.com/OpenMili/aimili-vpngate) 深度融合为单进程、单二进制的现代化全能代理平台**
+**基于 3X-UI 与 VPNGate 深度融合的单进程、单二进制现代化全能代理平台**
 
 [![GitHub Repo](https://img.shields.io/badge/GitHub-renee2088%2F3x--ui--vpngate-181717?style=flat-square&logo=github)](https://github.com/renee2088/3x-ui-vpngate)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Ant%20Design%206-1677ff?style=flat-square&logo=react&logoColor=white)](./frontend)
 [![License](https://img.shields.io/badge/License-GPL--3.0-16a34a?style=flat-square)](./LICENSE)
 
-[核心特性](#核心特性) · [架构链路](#架构链路) · [快速部署](#快速部署) · [使用指南](#使用指南) · [开发与质检](#开发与质检) · [致谢与声明](#致谢与声明)
+[核心特性](#核心特性) · [架构链路](#架构链路) · [快速部署](#快速部署) · [使用指南](#使用指南) · [开发与质检](#开发与质检) · [开源协议与安全声明](#开源协议与安全声明)
 
 </div>
 
@@ -189,11 +189,8 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./web/service/vpngate/...
 
 ---
 
-## 致谢与声明
+## 开源协议与安全声明
 
-- **上游与融合来源**：
-  - [MHSanaei/3x-ui](https://github.com/MHSanaei/3x-ui)（GPL-3.0）
-  - [Teminuosi/3x-ui](https://github.com/Teminuosi/3x-ui)（GPL-3.0）
-  - [OpenMili/aimili-vpngate](https://github.com/OpenMili/aimili-vpngate)（GPL-3.0）
+- **项目仓库**：[renee2088/3x-ui-vpngate](https://github.com/renee2088/3x-ui-vpngate)
 - **第三方节点提醒**：VPNGate 公共节点由世界各地志愿者运营，本项目不控制第三方节点，请勿通过公共志愿节点明文传输高度敏感的个人或商业数据。
 - **开源协议**：本项目遵循 [GPL-3.0](./LICENSE) 协议开源。
