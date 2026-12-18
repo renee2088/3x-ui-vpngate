@@ -1720,6 +1720,7 @@ func (m *Manager) stopActiveOpenVPN() {
 	m.mu.Unlock()
 
 	CleanupPolicyRouting(DefaultTunInterface, table, prio)
+	ClearTunDNSCache()
 	if cmd != nil {
 		m.ovpnRunner.StopProcess(cmd)
 	}

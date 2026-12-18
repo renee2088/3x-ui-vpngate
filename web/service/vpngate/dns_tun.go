@@ -9,8 +9,59 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 )
+
+type tunDNSCacheEntry struct {
+	ip        string
+	expiresAt time.Time
+}
+
+var (
+	tunDNSCacheMu sync.RWMutex
+	tunDNSCache   = make(map[string]tunDNSCacheEntry)
+)
+
+// ClearTunDNSCache 清空经由 tun0 解析的域名缓存（切换 VPNGate 节点时调用，避免 GeoDNS 粘滞）
+func ClearTunDNSCache() {
+	tunDNSCacheMu.Lock()
+	tunDNSCache = make(map[string]tunDNSCacheEntry)
+	tunDNSCacheMu.Unlock()
+}
+
+func getTunDNSCache(key string) (string, bool) {
+	tunDNSCacheMu.RLock()
+	entry, ok := tunDNSCache[key]
+	tunDNSCacheMu.RUnlock()
+	if !ok || time.Now().After(entry.expiresAt) {
+		return "", false
+	}
+	return entry.ip, true
+}
+
+func setTunDNSCache(key, ip string) {
+	tunDNSCacheMu.Lock()
+	if len(tunDNSCache) >= 2048 {
+		now := time.Now()
+		for k, v := range tunDNSCache {
+			if now.After(v.expiresAt) {
+				delete(tunDNSCache, k)
+			}
+		}
+		if len(tunDNSCache) >= 2048 {
+			for k := range tunDNSCache {
+				delete(tunDNSCache, k)
+				break
+			}
+		}
+	}
+	tunDNSCache[key] = tunDNSCacheEntry{
+		ip:        ip,
+		expiresAt: time.Now().Add(120 * time.Second),
+	}
+	tunDNSCacheMu.Unlock()
+}
 
 // BuildDNSQuery 构造标准 RFC 1035 DNS 查询报文（支持 A=1 与 AAAA=28）
 func BuildDNSQuery(host string, qtype uint16) ([]byte, [2]byte, error) {
@@ -206,7 +257,7 @@ func QueryDNSOverInterface(ctx context.Context, host string, qtype uint16, dnsSe
 	return ParseDNSResponse(buf[:n], host, txID, qtype)
 }
 
-// ResolveDNSOverInterface 解析域名为 IP：若输入已是 IP 直接返回，否则依次通过指定网卡向多个 DNS 发起 A/AAAA 查询
+// ResolveDNSOverInterface 解析域名为 IP：优先命中短时内存缓存，未命中时并发竞速查询所有 DNS 服务器，大幅降低首包延迟
 func ResolveDNSOverInterface(ctx context.Context, host string, iface string, dnsServers string, timeout time.Duration) (string, error) {
 	host = strings.TrimSpace(host)
 	if strings.Contains(host, "%") {
@@ -215,32 +266,76 @@ func ResolveDNSOverInterface(ctx context.Context, host string, iface string, dns
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.String(), nil
 	}
+	cacheKey := iface + "|" + strings.ToLower(strings.TrimSuffix(host, "."))
+	if cached, ok := getTunDNSCache(cacheKey); ok {
+		return cached, nil
+	}
 	if strings.TrimSpace(dnsServers) == "" {
 		dnsServers = DefaultTunDNS
 	}
 	if timeout <= 0 {
 		timeout = 1500 * time.Millisecond
 	}
-	servers := strings.Split(dnsServers, ",")
-	if len(servers) > 3 {
-		servers = servers[:3]
-	}
-	var lastErr error
-	for _, s := range servers {
+	rawServers := strings.Split(dnsServers, ",")
+	servers := make([]string, 0, 3)
+	for _, s := range rawServers {
 		srv := strings.TrimSpace(s)
-		if srv == "" {
-			continue
-		}
-		for _, qtype := range []uint16{1, 28} {
-			ip, err := QueryDNSOverInterface(ctx, host, qtype, srv, iface, timeout)
-			if err == nil && ip != "" {
-				return ip, nil
+		if srv != "" {
+			servers = append(servers, srv)
+			if len(servers) >= 3 {
+				break
 			}
-			lastErr = err
 		}
+	}
+	if len(servers) == 0 {
+		servers = []string{"8.8.8.8", "1.1.1.1"}
+	}
+
+	// 优先并发竞速查询全部 DNS 的 A 记录，无结果时再并发查 AAAA 记录
+	var lastErr error
+	for _, qtype := range []uint16{1, 28} {
+		ip, err := raceDNSQueries(ctx, host, qtype, servers, iface, timeout)
+		if err == nil && ip != "" {
+			setTunDNSCache(cacheKey, ip)
+			return ip, nil
+		}
+		lastErr = err
 	}
 	if lastErr == nil {
 		lastErr = errors.New("通过虚拟网卡解析 DNS 失败")
+	}
+	return "", lastErr
+}
+
+func raceDNSQueries(ctx context.Context, host string, qtype uint16, servers []string, iface string, timeout time.Duration) (string, error) {
+	raceCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	type result struct {
+		ip  string
+		err error
+	}
+	ch := make(chan result, len(servers))
+	for _, srv := range servers {
+		go func(dnsSrv string) {
+			ip, err := QueryDNSOverInterface(raceCtx, host, qtype, dnsSrv, iface, timeout)
+			ch <- result{ip: ip, err: err}
+		}(srv)
+	}
+
+	var lastErr error
+	for range servers {
+		select {
+		case res := <-ch:
+			if res.err == nil && res.ip != "" {
+				return res.ip, nil
+			}
+			if res.err != nil {
+				lastErr = res.err
+			}
+		case <-raceCtx.Done():
+			return "", raceCtx.Err()
+		}
 	}
 	return "", lastErr
 }

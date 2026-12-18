@@ -131,6 +131,11 @@ func (s *VPNGateService) SyncXrayOutbound(req vpngate.XraySyncRequest) (*vpngate
 	}
 
 	s.XrayService.SetToNeedRestart()
+	go func() {
+		if restartErr := s.XrayService.RestartXray(true); restartErr != nil {
+			logger.Warning("VPNGate 同步出站后重载 Xray 失败:", restartErr)
+		}
+	}()
 	status := vpngate.InspectVPNGateOutboundInTemplate(updated, mgr.GetConfig())
 	return &status, nil
 }
@@ -158,6 +163,11 @@ func (s *VPNGateService) RemoveXrayOutbound(tag string) (*vpngate.XraySyncStatus
 	}
 
 	s.XrayService.SetToNeedRestart()
+	go func() {
+		if restartErr := s.XrayService.RestartXray(true); restartErr != nil {
+			logger.Warning("VPNGate 移除出站后重载 Xray 失败:", restartErr)
+		}
+	}()
 	status := vpngate.InspectVPNGateOutboundInTemplate(updated, cfg)
 	return &status, nil
 }
