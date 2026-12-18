@@ -1,0 +1,63 @@
+.vpngate-page {
+  min-height: 100vh;
+}
+
+.vpngate-page .summary-card {
+  border-radius: 12px;
+}
+
+.vpngate-page .vpngate-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.vpngate-page .vpngate-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.vpngate-page .vpngate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.vpngate-page .vpngate-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.vpngate-page .vpngate-flow-banner {
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px dashed var(--ant-color-border);
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.vpngate-page .vpngate-log-list {
+  max-height: 520px;
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.vpngate-page .vpngate-log-row {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ant-color-split);
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.vpngate-page .vpngate-log-time {
+  color: var(--ant-color-text-secondary);
+  white-space: nowrap;
+}
